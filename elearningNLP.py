@@ -1,11 +1,17 @@
 import streamlit as st
 import pandas as pd
 import numpy as np
-import joblib
+import re
+import os
 import plotly.express as px
 
+from sklearn.model_selection import train_test_split
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.preprocessing import StandardScaler
+from sklearn.cluster import KMeans
+
 # ==============================================================================
-# KONFIGURASI HALAMAN & LOAD MODEL
+# KONFIGURASI HALAMAN
 # ==============================================================================
 st.set_page_config(
     page_title="Portofolio Data Scientist - Evaluasi Podcast E-Learning",
@@ -13,30 +19,118 @@ st.set_page_config(
     layout="wide"
 )
 
+# ==============================================================================
+# LOAD DATA & LATIH MODEL OTOMATIS (BEBAS ERROR VERSI JOBLIB/SKLEARN)
+# ==============================================================================
 @st.cache_resource
-def load_data_dan_model():
-    artefak = joblib.load('model_podcast_terpadu.joblib')
-    df = pd.read_csv('Data_MLAI_Terpadu.csv', sep=';')
-    return artefak, df
+def bangun_pipeline_ml():
+    # Baca dataset yang tersedia di repositori
+    if os.path.exists('Data_MLAI_Terpadu.csv'):
+        df = pd.read_csv('Data_MLAI_Terpadu.csv', sep=';')
+    else:
+        df = pd.read_csv('Data MLAI.csv', sep=';')
 
-artefak, df = load_data_dan_model()
-model_rf = artefak['model_rf']
-fitur_kolom = artefak['fitur_kolom']
-scaler_cluster = artefak['scaler_cluster']
-model_kmeans = artefak['model_kmeans']
-label_klaster_map = artefak['label_klaster_map']
+    # 1. Pembersihan Data (Unit 6)
+    df['MS_KRJ_CLEAN'] = df['MS_KRJ'].apply(lambda x: abs(x) if x < 0 else x)
+
+    likert_map = {
+        'Tidak baik': 1, 'Kurang': 2, 'Cukup': 3, 'Baik': 4, 'Sangat baik': 5,
+        'Tidak paham': 1, 'Kurang paham': 2, 'Cukup paham': 3, 'Paham': 4, 'Sangat paham': 5,
+        'Tidak membantu': 1, 'Kurang membantu': 2, 'Cukup membantu': 3, 'Membantu': 4, 'Sangat membantu': 5,
+        'Tidak bagus': 1, 'Kurang bagus': 2, 'Cukup bagus': 3, 'Bagus': 4, 'Sangat bagus': 5,
+        'Tidak familiar': 1, 'Kurang familiar': 2, 'Cukup familiar': 3, 'Familiar': 4, 'Sangat familiar': 5,
+        'Tidak jelas': 1, 'Kurang jelas': 2, 'Cukup jelas': 3, 'Jelas': 4, 'Sangat jelas': 5,
+        'Tidak menarik': 1, 'Kurang menarik': 2, 'Biasa': 3, 'Menarik': 4, 'Sangat menarik': 5
+    }
+
+    kolom_likert = [
+        'LENGKAP', 'PAHAM', 'MUDAH', 'SISTEMATIKA',
+        'GAMBAR', 'AUDIO', 'CAHAYA', 'PLATFORM',
+        'MOTIVASI', 'INTONASI', 'MENARIK', 'PODCASTER', 'NAVIGASI'
+    ]
+
+    for col in kolom_likert:
+        df[col] = df[col].astype(str).str.strip()
+        df[col + '_NUM'] = df[col].map(likert_map)
+
+    df['ENJOY'] = df['ENJOY'].astype(str).str.strip()
+    df['ENJOY_NUM'] = df['ENJOY'].map({'Tidak': 0, 'Ya': 1})
+
+    # 2. Konstruksi Data & Feature Engineering (Unit 7)
+    df['DIMENSI_MATERI'] = df[['LENGKAP_NUM', 'PAHAM_NUM', 'MUDAH_NUM', 'SISTEMATIKA_NUM']].mean(axis=1)
+    df['DIMENSI_TEKNIS'] = df[['GAMBAR_NUM', 'AUDIO_NUM', 'CAHAYA_NUM', 'PLATFORM_NUM', 'NAVIGASI_NUM']].mean(axis=1)
+    df['DIMENSI_PODCASTER'] = df[['MOTIVASI_NUM', 'INTONASI_NUM', 'MENARIK_NUM', 'PODCASTER_NUM']].mean(axis=1)
+    df['TARGET_OPTIMAL'] = (df['NILAI'] >= 80).astype(int)
+
+    # 3. Supervised Learning: Random Forest Classifier (Unit 8 & 9)
+    fitur_numerik = [c + '_NUM' for c in kolom_likert] + [
+        'ENJOY_NUM', 'MS_KRJ_CLEAN', 'JNS_KEL',
+        'DIMENSI_MATERI', 'DIMENSI_TEKNIS', 'DIMENSI_PODCASTER'
+    ]
+    X = pd.get_dummies(df[fitur_numerik + ['BID_KE']], columns=['BID_KE'], drop_first=True)
+    y = df['TARGET_OPTIMAL']
+
+    X_train, _, y_train, _ = train_test_split(X, y, test_size=0.2, random_state=42, stratify=y)
+    model_rf = RandomForestClassifier(
+        n_estimators=200, max_depth=10, min_samples_split=5,
+        random_state=42, class_weight='balanced'
+    )
+    model_rf.fit(X_train, y_train)
+
+    # 4. Unsupervised Learning: K-Means Clustering
+    fitur_cluster = ['MS_KRJ_CLEAN', 'DIMENSI_MATERI', 'DIMENSI_TEKNIS', 'DIMENSI_PODCASTER', 'NILAI']
+    scaler_cluster = StandardScaler()
+    X_cluster_scaled = scaler_cluster.fit_transform(df[fitur_cluster])
+
+    model_kmeans = KMeans(n_clusters=3, random_state=42, n_init=10)
+    df['CLUSTER_ID'] = model_kmeans.fit_predict(X_cluster_scaled)
+
+    urutan_klaster = df.groupby('CLUSTER_ID')['NILAI'].mean().sort_values(ascending=False).index.tolist()
+    label_klaster_map = {
+        urutan_klaster[0]: 'Segmen 1: Antusias & Capaian Tinggi',
+        urutan_klaster[1]: 'Segmen 2: Responsif Moderat',
+        urutan_klaster[2]: 'Segmen 3: Kritis / Perlu Pendampingan'
+    }
+    df['SEGMENTASI'] = df['CLUSTER_ID'].map(label_klaster_map)
+
+    # 5. NLP: Analisis Sentimen Komentar (jika belum ada)
+    if 'SENTIMEN' not in df.columns:
+        stop_phrases = {'tidak ada', 'tdk ada', 'ga ada', 'gak ada', 'nihil', 'kosong', 'tidak', 'no', 'none'}
+        neg_words = ['kurang', 'tidak', 'susah', 'sulit', 'lama', 'bosan', 'mengantuk', 'ngantuk',
+                     'kecil', 'putus', 'error', 'gangguan', 'buruk', 'jelek', 'bingung', 'terlalu', 'panjang', 'cepat']
+        pos_words = ['baik', 'bagus', 'mantap', 'keren', 'jelas', 'membantu', 'paham', 'menarik',
+                     'inspirasi', 'terima kasih', 'makasih', 'sip', 'oke', 'ok', 'lanjut', 'sukses', 'bermanfaat', 'mudah']
+
+        def klasifikasi_sentimen(teks):
+            bersih = re.sub(r'[^a-z\s]', ' ', str(teks).lower())
+            bersih = re.sub(r'\s+', ' ', bersih).strip()
+            if len(bersih) <= 2 or bersih in stop_phrases:
+                return 'Tanpa Komentar'
+            skor_neg = sum(1 for w in neg_words if w in bersih)
+            skor_pos = sum(1 for w in pos_words if w in bersih)
+            if skor_neg > skor_pos:
+                return 'Kritik / Masukan'
+            elif skor_pos > 0:
+                return 'Positif / Apresiasi'
+            return 'Netral / Umum'
+
+        df['SENTIMEN'] = df['KOMEN'].apply(klasifikasi_sentimen)
+
+    return df, model_rf, list(X.columns), scaler_cluster, model_kmeans, label_klaster_map
+
+df, model_rf, fitur_kolom, scaler_cluster, model_kmeans, label_klaster_map = bangun_pipeline_ml()
 
 # ==============================================================================
 # HEADER UTAMA
 # ==============================================================================
 st.title("🎧 Evaluasi Efektivitas Media Podcast pada E-Learning")
 st.markdown(
-    "Portofolio *End-to-End Machine Learning*"
-    "untuk pelatihan dalam bentuk e-learning."
+    "Portofolio *End-to-End Machine Learning* (Skema Sertifikasi **Ilmuwan Data `DSS.01.00.23`**) "
+    "berbasis **4.795 responden** peserta pelatihan."
 )
 
 # ==============================================================================
-# TAB NAVIGASI TERPADU (SEMUA ANALISIS DALAM SATU LAYAR)
+# TAB NAVIGASI TERPADU
 # ==============================================================================
 tab1, tab2, tab3, tab4 = st.tabs([
     "📊 1. Ringkasan & Efektivitas Podcast",
@@ -45,9 +139,6 @@ tab1, tab2, tab3, tab4 = st.tabs([
     "💬 4. Analisis Sentimen Komentar (NLP)"
 ])
 
-# ==============================================================================
-# TAB 1: RINGKASAN & EFEKTIVITAS PODCAST
-# ==============================================================================
 with tab1:
     st.subheader("Ringkasan Metrik Utama E-Learning")
     c1, c2, c3, c4 = st.columns(4)
@@ -83,9 +174,6 @@ with tab1:
         fig2.update_layout(yaxis={'categoryorder': 'total ascending'})
         st.plotly_chart(fig2, use_container_width=True)
 
-# ==============================================================================
-# TAB 2: SIMULASI PREDIKSI KELULUSAN & PENENTUAN SEGMEN OTOMATIS
-# ==============================================================================
 with tab2:
     st.subheader("🤖 Simulasi Prediksi Kelulusan Optimal (Nilai >= 80) & Profil Segmen")
     st.write("Isi profil peserta dan skor penilaian kualitas podcast di bawah ini untuk menjalankan prediksi **Random Forest** dan **K-Means Clustering** sekaligus.")
@@ -126,7 +214,6 @@ with tab2:
         dim_teknis = np.mean([gambar, audio, cahaya, platform, navigasi])
         dim_podcaster = np.mean([motivasi, intonasi, menarik, podcaster])
 
-        # 1. Prediksi Supervised (Random Forest)
         input_dict = {col: 0 for col in fitur_kolom}
         input_dict.update({
             'LENGKAP_NUM': lengkap, 'PAHAM_NUM': paham, 'MUDAH_NUM': mudah, 'SISTEMATIKA_NUM': sistematika,
@@ -147,7 +234,6 @@ with tab2:
         prob_optimal = model_rf.predict_proba(X_in)[0][1]
         estimasi_nilai = 85.0 if prob_optimal >= 0.5 else 70.0
 
-        # 2. Prediksi Segmen K-Means
         X_clust_in = scaler_cluster.transform([[ms_krj, dim_materi, dim_teknis, dim_podcaster, estimasi_nilai]])
         cluster_id = model_kmeans.predict(X_clust_in)[0]
         nama_segmen = label_klaster_map[cluster_id]
@@ -162,9 +248,6 @@ with tab2:
         with res2:
             st.info(f"**Persona Peserta (K-Means Clustering):**\n\n**{nama_segmen}**\n\n*(Skor Materi: {dim_materi:.2f} | Teknis: {dim_teknis:.2f} | Podcaster: {dim_podcaster:.2f})*")
 
-# ==============================================================================
-# TAB 3: SEGMENTASI PESERTA (K-MEANS CLUSTERING)
-# ==============================================================================
 with tab3:
     st.subheader("🎯 Profil 3 Segmen Peserta E-Learning (K-Means Clustering)")
     ringkasan_segmen = df.groupby('SEGMENTASI').agg(
@@ -199,9 +282,6 @@ with tab3:
         )
         st.plotly_chart(fig_scatter, use_container_width=True)
 
-# ==============================================================================
-# TAB 4: ANALISIS SENTIMEN KOMENTAR (NLP)
-# ==============================================================================
 with tab4:
     st.subheader("💬 Analisis Sentimen & Ekstraksi Masukan Peserta (NLP)")
     sent_df = df['SENTIMEN'].value_counts().reset_index()
