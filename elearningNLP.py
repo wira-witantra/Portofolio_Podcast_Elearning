@@ -125,8 +125,8 @@ df, model_rf, fitur_kolom, scaler_cluster, model_kmeans, label_klaster_map = ban
 # ==============================================================================
 st.title("🎧 Evaluasi Efektivitas Media Podcast pada E-Learning")
 st.markdown(
-    "Portofolio *End-to-End Machine Learning* (Skema Sertifikasi **Ilmuwan Data `DSS.01.00.23`**) "
-    "berbasis **4.795 responden** peserta pelatihan."
+    "Portofolio *End-to-End Machine Learning*"
+    "untuk E-learning yang menggunakan Media Podcast."
 )
 
 # ==============================================================================
