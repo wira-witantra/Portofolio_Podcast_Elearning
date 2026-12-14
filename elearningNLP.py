@@ -14,7 +14,7 @@ from sklearn.cluster import KMeans
 # KONFIGURASI HALAMAN
 # ==============================================================================
 st.set_page_config(
-    page_title="Portofolio Data Scientist - Evaluasi Podcast E-Learning",
+    page_title="Efektivitas Media Podcast pada E-Learning",
     page_icon="🎧",
     layout="wide"
 )
