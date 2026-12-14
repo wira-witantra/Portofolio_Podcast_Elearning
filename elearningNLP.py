@@ -123,7 +123,7 @@ df, model_rf, fitur_kolom, scaler_cluster, model_kmeans, label_klaster_map = ban
 # ==============================================================================
 # HEADER UTAMA
 # ==============================================================================
-st.title("🎧 Evaluasi Efektivitas Media Podcast pada E-Learning")
+st.title("🎧 Efektivitas Media Podcast pada E-Learning")
 st.markdown(
     "Portofolio *End-to-End Machine Learning*"
     "untuk E-learning yang menggunakan Media Podcast."
